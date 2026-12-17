@@ -602,7 +602,7 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
  * 音声入力の欄。iPhone ではキーボードのマイクで話すと文字が入るので、
  * 改行（完了）で読み取って反映する。
  */
-function VoiceBar({
+export function VoiceBar({
   onText,
   hint,
   result,

@@ -5,6 +5,8 @@ import { Sheet, SheetTitle, useToast, askConfirm } from '../ui';
 import { shortDate, signed, tone, yen, parseIntLoose, todayStr } from '../format';
 import { makeLookup, machineName, aimName, storeName, UNCLASSIFIED, type Lookup } from '../stats';
 import { AimSheet } from '../sheets';
+import { parseVoice, nameKey } from '../voice';
+import { VoiceBar } from './RecordScreen';
 
 export function RecordRow({ r, lk, onClick }: { r: PlayRecord; lk: Lookup; onClick: () => void }) {
   const p = profitOf(r);
@@ -69,6 +71,63 @@ export function EditRecordSheet({
     getKV<string>('lastStoreId').then((id) => id && setF((x) => (x.storeId ? x : { ...x, storeId: id })));
   }, [isNew]);
   const [aimSheet, setAimSheet] = useState(false);
+  const [voice, setVoice] = useState<{ text: string; summary: string; prev: typeof f | null } | null>(null);
+
+  // 話した内容を欄に入れる（保存はしない）。少しずつ話しても足していく
+  const onVoice = (text: string) => {
+    if (!lists) return;
+    const r = parseVoice(text, { machines: lists.machines, stores: lists.stores, storeId: f.storeId || null });
+    const next = { ...f };
+    const parts: string[] = [];
+    if (r.date) {
+      next.date = r.date;
+      parts.push(`日付 ${shortDate(r.date)}`);
+    }
+    if (r.storeId) {
+      next.storeId = r.storeId;
+      parts.push(`店 ${lists.stores.find((s) => s.id === r.storeId)?.name}`);
+    }
+    if (r.machineId && r.machineId !== f.machineId) {
+      next.machineId = r.machineId;
+      next.aimId = '';
+      parts.push(`機種 ${lists.machines.find((m) => m.id === r.machineId)?.name}`);
+    }
+    // 機種を選んだあとに「ゾーン狙い」だけ話したときも拾う
+    const m = lists.machines.find((x) => x.id === next.machineId);
+    const aim =
+      (r.aimId && m?.aims.find((a) => a.id === r.aimId)) ||
+      m?.aims.find((a) => {
+        const k = nameKey(a.name).replace(/(狙い|ねらい)$/, '');
+        return k.length >= 2 && nameKey(text).includes(k);
+      });
+    if (aim) {
+      next.aimId = aim.id;
+      next.ev = String(aim.ev);
+      parts.push(`狙い目 ${aim.name}（期待値 ${signed(aim.ev)}）`);
+    }
+    if (r.investSet != null) {
+      next.invest = String(r.investSet);
+      parts.push(`投資 ${r.investSet.toLocaleString()}`);
+    } else if (r.investAdd != null) {
+      const v = (parseIntLoose(f.invest) ?? 0) + r.investAdd;
+      next.invest = String(v);
+      parts.push(`投資 ${v.toLocaleString()}`);
+    }
+    if (r.payout != null) {
+      next.payout = String(r.payout);
+      parts.push(`回収 ${r.payout.toLocaleString()}`);
+    }
+    if (r.startGame != null) {
+      next.start = String(r.startGame);
+      parts.push(`開始 ${r.startGame.toLocaleString()}G`);
+    }
+    if (!parts.length) {
+      setVoice({ text, summary: '読み取れませんでした。「北斗 投資1万5千 回収3万2千」のように話してください。', prev: null });
+      return;
+    }
+    setVoice({ text, summary: parts.join(' ／ '), prev: f });
+    setF(next);
+  };
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   const machine = lists?.machines.find((m) => m.id === f.machineId);
   const invest = parseIntLoose(f.invest) ?? 0;
@@ -134,6 +193,20 @@ export function EditRecordSheet({
   return (
     <Sheet onClose={onClose} tall>
       <SheetTitle title={isNew ? '記録を追加' : '記録を修正'} onClose={onClose} />
+      <VoiceBar
+        onText={onVoice}
+        hint="例: 昨日 キング 北斗 ゾーン狙い 投資1万5千 回収3万2千"
+        result={voice}
+        onUndo={
+          voice?.prev
+            ? () => {
+                setF(voice.prev!);
+                setVoice(null);
+                toast('元に戻しました');
+              }
+            : undefined
+        }
+      />
       <div className="list">
         <label className="item">
           <span className="s" style={{ width: 48 }}>日付</span>
