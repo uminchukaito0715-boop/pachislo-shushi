@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, newId, getKV, profitOf, type PlayRecord } from '../db';
-import { Icon, Sheet, SheetTitle, useToast, askConfirm } from '../ui';
+import { Sheet, SheetTitle, useToast, askConfirm } from '../ui';
 import { shortDate, signed, tone, yen, parseIntLoose, todayStr } from '../format';
-import { makeLookup, machineName, aimName, storeName, totals, UNCLASSIFIED, type Lookup } from '../stats';
+import { makeLookup, machineName, aimName, storeName, UNCLASSIFIED, type Lookup } from '../stats';
 import { AimSheet } from '../sheets';
 
 export function RecordRow({ r, lk, onClick }: { r: PlayRecord; lk: Lookup; onClick: () => void }) {
@@ -34,76 +34,18 @@ export function RecordRow({ r, lk, onClick }: { r: PlayRecord; lk: Lookup; onCli
   );
 }
 
-export default function HistoryScreen() {
-  const data = useLiveQuery(async () => {
-    const [records, machines, stores] = await Promise.all([db.records.toArray(), db.machines.toArray(), db.stores.toArray()]);
-    records.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-    return { records, lk: makeLookup(machines, stores) };
-  }, []);
-  const [onlyUnclassified, setOnly] = useState(false);
-  const [limit, setLimit] = useState(200);
-  const [edit, setEdit] = useState<PlayRecord | null>(null);
-  const [adding, setAdding] = useState(false);
-  if (!data) return <div className="screen" />;
-  const { lk } = data;
-  const noAim = data.records.filter((r) => !r.aimId);
-  const records = onlyUnclassified ? noAim : data.records;
-
-  const months = new Map<string, PlayRecord[]>();
-  for (const r of records.slice(0, limit)) {
-    const k = r.date.slice(0, 7);
-    if (!months.has(k)) months.set(k, []);
-    months.get(k)!.push(r);
-  }
-  // 月合計は表示件数に関係なく全件で
-  const monthTotal = (k: string) => totals(records.filter((r) => r.date.startsWith(k)));
-
-  return (
-    <div className="screen">
-      <div className="row between">
-        <h1 className="h1">履歴</h1>
-        <button className={`chip${onlyUnclassified ? ' on' : ''}`} onClick={() => setOnly((v) => !v)}>
-          狙い目なし {noAim.length}件
-        </button>
-      </div>
-      <button className="btn small" onClick={() => setAdding(true)}>
-        <Icon name="plus" size={18} />
-        &nbsp;記録を追加（打ち忘れ）
-      </button>
-      {onlyUnclassified && noAim.length > 0 && <div className="cap">タップして狙い目を選ぶと、登録した期待値が入ります。</div>}
-      {records.length === 0 && <div className="empty">{onlyUnclassified ? '狙い目なしの記録はありません。' : 'まだ記録がありません。'}</div>}
-      {[...months.entries()].map(([k, rs]) => {
-        const t = monthTotal(k);
-        const [y, m] = k.split('-');
-        return (
-          <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="month">
-              <span>
-                {y}年{Number(m)}月
-              </span>
-              <span className={tone(t.profit)} style={{ fontSize: 13 }}>
-                {yen(t.profit)}（{t.count}件）
-              </span>
-            </div>
-            {rs.map((r) => (
-              <RecordRow key={r.id} r={r} lk={lk} onClick={() => setEdit(r)} />
-            ))}
-          </div>
-        );
-      })}
-      {records.length > limit && (
-        <button className="btn small" onClick={() => setLimit((l) => l + 200)}>
-          さらに表示（残り{records.length - limit}件）
-        </button>
-      )}
-      {edit && <EditRecordSheet record={edit} onClose={() => setEdit(null)} />}
-      {adding && <EditRecordSheet onClose={() => setAdding(false)} />}
-    </div>
-  );
-}
 
 /** record を渡すと修正、渡さないと新しい記録の追加（打ち忘れ用） */
-export function EditRecordSheet({ record, onClose }: { record?: PlayRecord; onClose: () => void }) {
+export function EditRecordSheet({
+  record,
+  initial,
+  onClose,
+}: {
+  record?: PlayRecord;
+  /** 新しく追加するときの最初の値（カレンダーの日付、ノリ打ちの取り分など） */
+  initial?: Partial<Pick<PlayRecord, 'date' | 'invest' | 'payout' | 'memo'>>;
+  onClose: () => void;
+}) {
   const isNew = !record;
   const toast = useToast();
   const lists = useLiveQuery(async () => {
@@ -111,15 +53,15 @@ export function EditRecordSheet({ record, onClose }: { record?: PlayRecord; onCl
     return { stores, machines };
   }, []);
   const [f, setF] = useState({
-    date: record?.date ?? todayStr(),
+    date: record?.date ?? initial?.date ?? todayStr(),
     storeId: record?.storeId ?? '',
     machineId: record?.machineId ?? '',
     aimId: record?.aimId ?? '',
     start: record?.startGame == null ? '' : String(record.startGame),
-    invest: record ? String(record.invest) : '',
-    payout: record ? String(record.payout) : '',
+    invest: record ? String(record.invest) : initial?.invest != null ? String(initial.invest) : '',
+    payout: record ? String(record.payout) : initial?.payout != null ? String(initial.payout) : '',
     ev: record?.ev == null ? '' : String(record.ev),
-    memo: record?.memo ?? '',
+    memo: record?.memo ?? initial?.memo ?? '',
   });
   // 新しく追加するときは前回の店を最初から選んでおく
   useEffect(() => {

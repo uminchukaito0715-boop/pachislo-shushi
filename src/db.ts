@@ -20,6 +20,23 @@ export interface Store {
   url: string;
   machineIds: string[];
   lastImportedAt: number | null;
+  /** 交換率。1,000円になるメダルの枚数（等価=50、5.6枚交換=56）。未設定なら等価 */
+  coinsPer1000?: number;
+}
+
+export const DEFAULT_COINS_PER_1000 = 50;
+export const coinRate = (s?: Pick<Store, 'coinsPer1000'> | null) => s?.coinsPer1000 || DEFAULT_COINS_PER_1000;
+/** メダルの枚数を、店の交換率で円にする（1円未満は切り捨て） */
+export const coinsToYen = (coins: number, rate: number) => Math.floor((coins * 1000) / rate);
+
+/** 全部のデータを消す（元に戻せない） */
+export async function resetAll() {
+  await db.transaction('rw', db.stores, db.machines, db.records, db.kv, async () => {
+    // clear() だと同期用のフックが動かないので、1件ずつ消す
+    for (const t of [db.stores, db.machines, db.records, db.kv] as const) {
+      await (t as typeof db.kv).bulkDelete((await t.toCollection().primaryKeys()) as string[]);
+    }
+  });
 }
 
 export interface PlayRecord {

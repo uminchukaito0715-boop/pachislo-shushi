@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, newId, getKV, setKV, profitOf, type PlayRecord } from '../db';
+import { db, newId, getKV, setKV, profitOf, coinRate, coinsToYen, type PlayRecord } from '../db';
 import { Icon, Keypad, applyKey, useToast, askConfirm, type KeyName } from '../ui';
 import { num, shortDate, signed, todayStr, tone, yen } from '../format';
 import { StorePickerSheet, MachinePickerSheet } from '../sheets';
@@ -19,6 +19,9 @@ interface Active {
   startedAt: number;
   /** 音声で狙い目まで言ったとき */
   aimId?: string | null;
+  /** 回収をメダルの枚数で入れているとき */
+  payoutUnit?: 'yen' | 'coin';
+  payoutCoins?: string;
 }
 
 /** 音声でまとめて言った1件（保存前の確認用） */
@@ -156,7 +159,12 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
       const next = applyKey(cur, k, 4);
       patch({ invest: (Number(next) || 0) * 1000 });
     } else if (target === 'payout') {
-      patch({ payout: applyKey(active.payout, k, 8) });
+      if (active.payoutUnit === 'coin') {
+        const coins = applyKey(active.payoutCoins ?? '', k, 6);
+        patch({ payoutCoins: coins, payout: coins === '' ? '' : String(coinsToYen(Number(coins), coinRate(store))) });
+      } else {
+        patch({ payout: applyKey(active.payout, k, 8) });
+      }
     } else {
       patch({ startGame: applyKey(active.startGame, k, 5) });
     }
@@ -164,9 +172,14 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
 
   const finish = async (a: Active | null = active) => {
     if (!a) return;
-    const active = a;
+    const active = { ...a };
     const m = await db.machines.get(active.machineId);
     const aim = active.aimId ? m?.aims.find((x) => x.id === active.aimId) : undefined;
+    // 枚数で入れたときは、保存する時点の店の交換率で円にする
+    if (active.payoutUnit === 'coin' && active.payoutCoins) {
+      const s = active.storeId ? await db.stores.get(active.storeId) : undefined;
+      active.payout = String(coinsToYen(Number(active.payoutCoins), coinRate(s)));
+    }
     const rec: PlayRecord = {
       id: newId(),
       date: active.date,
@@ -366,7 +379,7 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
           この内容で保存
         </button>
       </div>
-      <div className="cap">違うところは、保存したあと履歴から直せます。</div>
+      <div className="cap">違うところは、保存したあと集計のカレンダーから直せます。</div>
     </div>
   );
 
@@ -446,7 +459,7 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
             ほかの機種を探す（例: 北斗）
           </span>
         </button>
-        <div className="cap">狙い目と期待値は、あとで履歴から入れられます。</div>
+        <div className="cap">狙い目と期待値は、あとで集計のカレンダーから入れられます。</div>
         {sheets}
       </div>
     );
@@ -488,8 +501,27 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
 
       <div className="inputs" style={{ gridTemplateColumns: '1fr 1fr' }}>
         {card('invest', '投資', `${num(active.invest)}`, target === 'invest' ? '千円単位で入力' : undefined)}
-        {card('payout', '回収', active.payout === '' ? '—' : num(payoutN))}
+        {card(
+          'payout',
+          active.payoutUnit === 'coin' ? '回収（枚数）' : '回収',
+          active.payout === '' ? '—' : num(payoutN),
+          active.payoutUnit === 'coin' && active.payoutCoins ? `${num(Number(active.payoutCoins))}枚 ÷ ${coinRate(store)}枚/千円` : undefined,
+        )}
       </div>
+      {target === 'payout' && (
+        <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+          <span className="cap">回収の入れ方</span>
+          {(['yen', 'coin'] as const).map((u) => (
+            <button
+              key={u}
+              className={`chip${(active.payoutUnit ?? 'yen') === u ? ' on' : ''}`}
+              onClick={() => (active.payoutUnit ?? 'yen') !== u && patch({ payoutUnit: u, payoutCoins: '', payout: '' })}
+            >
+              {u === 'yen' ? '円' : `枚（${coinRate(store)}枚=千円）`}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="card calc">
         <div>
           <div className="cap" style={{ fontWeight: 500 }}>

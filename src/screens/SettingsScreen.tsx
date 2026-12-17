@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, findOrCreateStore, findOrCreateMachine, type Machine } from '../db';
-import { Back, Check, Icon, Segmented, useToast, askConfirm, showAlert } from '../ui';
+import { db, findOrCreateStore, findOrCreateMachine, resetAll, type Machine } from '../db';
+import { Back, Check, Icon, Segmented, Sheet, SheetTitle, useToast, askConfirm, showAlert } from '../ui';
 import { num, signed, tone, yen, shortDate, todayStr } from '../format';
 import { exportBackupCsv, exportPRecordCsv, importBackupCsv, previewPRecord, commitPRecord, downloadText, type PRecordPreview } from '../csv';
 import { extractFromHtml, extractFromText, diffWithCurrent, type ImportCandidate } from '../extract';
@@ -66,6 +66,7 @@ function Top({ go }: { go: (n: Nav) => void }) {
     return { stores, machines: machines.length, aims: machines.reduce((s, m) => s + m.aims.length, 0), records };
   }, []);
 
+  const [resetOpen, setResetOpen] = useState(false);
   const exportCsv = async (kind: 'precord' | 'backup') => {
     const text = kind === 'precord' ? await exportPRecordCsv() : await exportBackupCsv();
     const name = kind === 'precord' ? `収支詳細_${todayStr()}.csv` : `パチスロ収支_全部_${todayStr()}.csv`;
@@ -116,12 +117,69 @@ function Top({ go }: { go: (n: Nav) => void }) {
           if (f) importCsv(f);
         }}
       />
+      <div className="label">リセット</div>
+      <div className="list">
+        <button className="item row" style={{ gap: 12, textAlign: 'left', width: '100%' }} onClick={() => setResetOpen(true)}>
+          <Icon name="trash" size={20} color="var(--minus)" />
+          <div className="grow">
+            <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--minus)' }}>すべてのデータを消す</div>
+            <div className="cap">記録・店と機種・狙い目と期待値・稼働中の記録。元に戻せません</div>
+          </div>
+        </button>
+      </div>
+      {resetOpen && <ResetSheet onClose={() => setResetOpen(false)} onBackup={() => exportCsv('backup')} />}
       <div className="cap">
         {IS_ARTIFACT
           ? 'データは claude.ai のあなたのアカウントに保存され、スマホとPCで同じ記録が見られます。念のため、ときどきCSVで書き出しておくと安心です。'
           : 'データはこの端末の中だけに保存されます。機種変更やブラウザのデータ削除の前に、CSVで書き出してください。'}
       </div>
     </div>
+  );
+}
+
+// ---------------- 全部リセット ----------------
+function ResetSheet({ onClose, onBackup }: { onClose: () => void; onBackup: () => Promise<void> }) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [backedUp, setBackedUp] = useState(false);
+  const ok = text.trim() === '消す';
+  const run = async () => {
+    if (!ok) return;
+    await resetAll();
+    try {
+      localStorage.removeItem('pachislo-shushi-cache-v1');
+    } catch {
+      /* 使えない環境では何もしない */
+    }
+    toast('すべてのデータを消しました');
+    onClose();
+    // 記録タブなどが古い状態を持っていないよう、読み込み直す
+    setTimeout(() => location.reload(), 600);
+  };
+  return (
+    <Sheet onClose={onClose}>
+      <SheetTitle title="すべてのデータを消す" onClose={onClose} />
+      <div className="cap" style={{ fontSize: 14 }}>
+        記録、店と機種一覧、狙い目と期待値、稼働中の記録、ノリ打ちの入力をすべて消します。消したあとは元に戻せません。
+      </div>
+      <button
+        className="btn small"
+        onClick={async () => {
+          await onBackup();
+          setBackedUp(true);
+        }}
+      >
+        <Icon name="download" size={18} />
+        &nbsp;{backedUp ? 'もう一度バックアップを書き出す' : '先に全部入りバックアップを書き出す'}
+      </button>
+      <label>
+        <div className="cap">消すときは「消す」と入力してください</div>
+        <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="消す" />
+      </label>
+      <button className="btn danger" disabled={!ok} onClick={run}>
+        すべて消す
+      </button>
+    </Sheet>
   );
 }
 
@@ -611,7 +669,7 @@ function PRecordImport({ go }: { go: (n: Nav) => void }) {
           )}
         </>
       )}
-      <div className="cap">店舗・機種の列に名前があればその店と機種で入り、空欄なら「未分類」になります。狙い目と期待値は入らないので、あとで履歴から付けてください。同じ日付・金額・メモの記録が登録済みなら飛ばします。</div>
+      <div className="cap">店舗・機種の列に名前があればその店と機種で入り、空欄なら「未分類」になります。狙い目と期待値は入らないので、あとで集計の「狙い目なし」から付けてください。同じ日付・金額・メモの記録が登録済みなら飛ばします。</div>
       <div className="spacer" />
       <button className="btn primary" disabled={!preview || preview.rows.length === 0 || busy} onClick={commit}>
         {preview ? `${preview.rows.length}件を取り込む` : '取り込む'}

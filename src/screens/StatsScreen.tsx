@@ -4,7 +4,7 @@ import { db, profitOf, type PlayRecord } from '../db';
 import { Back, Icon, Segmented } from '../ui';
 import { signed, tone, yen, todayStr, shortDate, shortYen, addMonth } from '../format';
 import { byAim, byMachine, byMachineAim, cumulativeSeries, makeLookup, totals, type Lookup, type Row } from '../stats';
-import { RecordRow, EditRecordSheet } from './HistoryScreen';
+import { RecordRow, EditRecordSheet } from './RecordSheets';
 
 const VIEWS = ['狙い目別', '機種別', '機種×狙い目'] as const;
 type View = (typeof VIEWS)[number];
@@ -20,9 +20,28 @@ export default function StatsScreen() {
   const [ym, setYm] = useState<string | null>(thisMonth); // null は全期間
   const [day, setDay] = useState<string | null>(null);
   const [edit, setEdit] = useState<PlayRecord | null>(null);
+  const [addOn, setAddOn] = useState<string | null>(null); // この日付で記録を追加
+  const [noAimOpen, setNoAimOpen] = useState(false);
 
   if (!data) return <div className="screen" />;
   const { records, lk } = data;
+
+  if (noAimOpen) {
+    const list = records.filter((r) => !r.aimId).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+    return (
+      <div className="screen">
+        <Back label="集計" onClick={() => setNoAimOpen(false)} />
+        <h1 className="h1">狙い目なし {list.length}件</h1>
+        <div className="cap">タップして狙い目を選ぶと、登録した期待値が入ります。</div>
+        {list.length === 0 && <div className="empty">狙い目なしの記録はありません。</div>}
+        {list.slice(0, 300).map((r) => (
+          <RecordRow key={r.id} r={r} lk={lk} onClick={() => setEdit(r)} />
+        ))}
+        {list.length > 300 && <div className="cap">新しい300件を表示しています。</div>}
+        {edit && <EditRecordSheet record={edit} onClose={() => setEdit(null)} />}
+      </div>
+    );
+  }
 
   if (detail !== undefined) {
     return <MachineDetail machineId={detail} records={records.filter((r) => r.machineId === detail)} lk={lk} onBack={() => setDetail(undefined)} />;
@@ -118,8 +137,29 @@ export default function StatsScreen() {
           <div className="label">
             {shortDate(day)}の記録 {dayRecs.length ? `（${yen(totals(dayRecs).profit)}）` : ''}
           </div>
-          {dayRecs.length ? dayRecs.map((r) => <RecordRow key={r.id} r={r} lk={lk} onClick={() => setEdit(r)} />) : <div className="cap">この日の記録はありません。</div>}
+          {dayRecs.length ? (
+            <>
+              {dayRecs.map((r) => (
+                <RecordRow key={r.id} r={r} lk={lk} onClick={() => setEdit(r)} />
+              ))}
+              <div className="cap">記録をタップすると、修正・削除できます。</div>
+            </>
+          ) : (
+            <div className="cap">この日の記録はありません。</div>
+          )}
+          {day <= todayStr() && (
+            <button className="btn small" onClick={() => setAddOn(day)}>
+              <Icon name="plus" size={18} />
+              &nbsp;この日に記録を追加
+            </button>
+          )}
         </div>
+      )}
+      {!day && ym && <div className="cap" style={{ marginTop: -4 }}>日付をタップすると、その日の記録の確認・修正・追加ができます。</div>}
+      {records.some((r) => !r.aimId) && (
+        <button className="btn small" onClick={() => setNoAimOpen(true)}>
+          狙い目なしの記録 {records.filter((r) => !r.aimId).length}件 を見る・付ける
+        </button>
       )}
 
       {recs.length === 0 ? (
@@ -137,6 +177,7 @@ export default function StatsScreen() {
       )}
       {ym && records.length > 0 && <SumCard label="生涯収支" t={totals(records)} />}
       {edit && <EditRecordSheet record={edit} onClose={() => setEdit(null)} />}
+      {addOn && <EditRecordSheet initial={{ date: addOn }} onClose={() => setAddOn(null)} />}
     </div>
   );
 }
