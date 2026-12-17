@@ -1,0 +1,10 @@
+node_modules
+dist
+dev-dist
+.netlify
+dist-artifact
+# 自分の記録やお店のデータは公開しない
+data/
+.claude/
+tsconfig.tsbuildinfo
+*.local
