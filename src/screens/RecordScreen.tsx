@@ -505,7 +505,7 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
           'payout',
           active.payoutUnit === 'coin' ? '回収（枚数）' : '回収',
           active.payout === '' ? '—' : num(payoutN),
-          active.payoutUnit === 'coin' && active.payoutCoins ? `${num(Number(active.payoutCoins))}枚 ÷ ${coinRate(store)}枚/千円` : undefined,
+          active.payoutUnit === 'coin' && active.payoutCoins ? `${num(Number(active.payoutCoins))}枚（${coinRate(store)}枚交換）` : undefined,
         )}
       </div>
       {target === 'payout' && (
@@ -517,7 +517,7 @@ export default function RecordScreen({ onOpenStats }: { onOpenStats: () => void 
               className={`chip${(active.payoutUnit ?? 'yen') === u ? ' on' : ''}`}
               onClick={() => (active.payoutUnit ?? 'yen') !== u && patch({ payoutUnit: u, payoutCoins: '', payout: '' })}
             >
-              {u === 'yen' ? '円' : `枚（${coinRate(store)}枚=千円）`}
+              {u === 'yen' ? '円' : `枚（${coinRate(store)}枚交換）`}
             </button>
           ))}
         </div>

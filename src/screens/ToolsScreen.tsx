@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, getKV, setKV, coinRate, coinsToYen, DEFAULT_COINS_PER_1000 } from '../db';
+import { db, getKV, setKV, coinRate, lendRate, rateLabel, coinsToYen, DEFAULT_COINS_PER_1000 } from '../db';
 import { Icon, useToast, askConfirm } from '../ui';
 import { num, parseIntLoose, tone, yen } from '../format';
 import { settle } from '../tools';
@@ -128,13 +128,13 @@ function Nori() {
   );
 }
 
-// ---------------- 交換率の換算 ----------------
+// ---------------- 換金率（何枚貸し・何枚交換） ----------------
 const PRESETS = [
-  { coins: 50, label: '等価' },
-  { coins: 52, label: '5.2枚' },
-  { coins: 55, label: '5.5枚' },
-  { coins: 56, label: '5.6枚' },
-  { coins: 60, label: '6.0枚' },
+  { lend: 50, coins: 50 },
+  { lend: 46, coins: 50 },
+  { lend: 46, coins: 52 },
+  { lend: 46, coins: 56 },
+  { lend: 47, coins: 50 },
 ];
 
 function Exchange() {
@@ -142,73 +142,91 @@ function Exchange() {
   const stores = useLiveQuery(() => db.stores.orderBy('name').toArray(), []);
   const [storeId, setStoreId] = useState<string>('');
   const [coins, setCoins] = useState('');
-  const [custom, setCustom] = useState('');
-  const [other, setOther] = useState<string | null>(null); // 「ほか」の欄に打っている途中の値
+  // 店を選ばないときの値
+  const [free, setFree] = useState({ lendPer1000: DEFAULT_COINS_PER_1000, coinsPer1000: DEFAULT_COINS_PER_1000 });
+  // 打っている途中の値（欄から離れたときに保存）
+  const [typing, setTyping] = useState<{ lend?: string; coins?: string }>({});
   useEffect(() => {
     getKV<string>('lastStoreId').then((id) => id && setStoreId((x) => x || id));
   }, []);
   const store = stores?.find((s) => s.id === storeId);
-  const rate = store ? coinRate(store) : Number(custom) || DEFAULT_COINS_PER_1000;
+  const cur = store ?? free;
+  const lend = lendRate(cur);
+  const rate = coinRate(cur);
   const n = parseIntLoose(coins) ?? 0;
 
-  const setRate = async (c: number) => {
+  const save = async (p: { lendPer1000?: number; coinsPer1000?: number }) => {
     if (!store) {
-      setCustom(String(c));
+      setFree((x) => ({ ...x, ...p }));
       return;
     }
-    await db.stores.update(store.id, { coinsPer1000: c });
-    toast(`${store.name} を ${c}枚=千円 にしました`);
+    await db.stores.update(store.id, p);
+    toast(`${store.name} を ${rateLabel({ ...store, ...p })} にしました`);
   };
+  const numInput = (k: 'lend' | 'coins', value: number) => (
+    <input
+      className="field"
+      inputMode="numeric"
+      style={{ width: 64, height: 44, padding: '0 8px', fontWeight: 700, fontSize: 18, textAlign: 'center' }}
+      value={typing[k] ?? String(value)}
+      onChange={(e) => setTyping((t) => ({ ...t, [k]: e.target.value }))}
+      onBlur={() => {
+        const v = parseIntLoose(typing[k] ?? '');
+        if (v && v >= 20 && v <= 200 && v !== value) save(k === 'lend' ? { lendPer1000: v } : { coinsPer1000: v });
+        setTyping((t) => ({ ...t, [k]: undefined }));
+      }}
+    />
+  );
 
   return (
     <>
-      <div className="label">メダルを円に換算</div>
+      <div className="label">換金率</div>
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <select className="field" value={storeId} onChange={(e) => setStoreId(e.target.value)}>
           <option value="">店を選ばない</option>
           {stores?.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name}（{coinRate(s)}枚）
+              {s.name}（{rateLabel(s)}）
             </option>
           ))}
         </select>
-        <div>
-          <div className="cap" style={{ marginBottom: 6 }}>
-            交換率（1,000円になる枚数）{store ? '・選ぶとこの店に保存します' : ''}
-          </div>
-          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-            {PRESETS.map((p) => (
-              <button key={p.coins} className={`chip${rate === p.coins ? ' on' : ''}`} onClick={() => setRate(p.coins)}>
-                {p.label}（{p.coins}）
-              </button>
-            ))}
-            <input
-              className="field"
-              inputMode="numeric"
-              placeholder="ほか"
-              style={{ width: 72, height: 36, padding: '0 8px' }}
-              value={other ?? (PRESETS.some((p) => p.coins === rate) ? '' : String(rate))}
-              onChange={(e) => setOther(e.target.value)}
-              onBlur={() => {
-                const v = parseIntLoose(other ?? '');
-                if (v && v >= 20 && v <= 200) setRate(v);
-                setOther(null);
-              }}
-            />
-          </div>
+        <div className="row" style={{ gap: 6, justifyContent: 'center', fontSize: 15, fontWeight: 500 }}>
+          {numInput('lend', lend)}
+          <span>枚貸し</span>
+          <span style={{ width: 8 }} />
+          {numInput('coins', rate)}
+          <span>枚交換</span>
+        </div>
+        <div className="cap" style={{ textAlign: 'center' }}>
+          1,000円で{lend}枚借りられて、{rate}枚で1,000円に交換{store ? '・変えるとこの店に保存します' : ''}
+        </div>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {PRESETS.map((p) => (
+            <button
+              key={`${p.lend}-${p.coins}`}
+              className={`chip${lend === p.lend && rate === p.coins ? ' on' : ''}`}
+              onClick={() => save({ lendPer1000: p.lend, coinsPer1000: p.coins })}
+            >
+              {rateLabel({ lendPer1000: p.lend, coinsPer1000: p.coins })}
+            </button>
+          ))}
         </div>
         <label>
           <div className="cap">メダルの枚数</div>
           <input className="field" inputMode="numeric" placeholder="例: 1240" value={coins} onChange={(e) => setCoins(e.target.value)} style={{ fontWeight: 700, fontSize: 20 }} />
         </label>
         <div className="row between">
-          <span className="cap">
-            {num(n)}枚 ÷ {rate}枚 × 1,000円
-          </span>
+          <span className="cap">交換すると（{rate}枚交換）</span>
           <b style={{ fontSize: 24 }}>{num(coinsToYen(n, rate))}円</b>
         </div>
+        {lend !== rate && (
+          <div className="row between">
+            <span className="cap">借りると（{lend}枚貸し）</span>
+            <b style={{ fontSize: 16 }}>{num(coinsToYen(n, lend))}円分</b>
+          </div>
+        )}
       </div>
-      <div className="cap">記録タブで回収を入れるときも「枚」を選ぶと、ここで決めた店の交換率で円にして保存します。</div>
+      <div className="cap">記録タブで回収を「枚」で入れると、その店の交換の枚数で円にして保存します。</div>
     </>
   );
 }

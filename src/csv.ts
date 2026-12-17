@@ -3,7 +3,7 @@ import { db, newId, profitOf, findOrCreateMachine, findOrCreateStore, type PlayR
 import { parseIntLoose } from './format';
 import { makeLookup, machineName, aimName, storeName, UNCLASSIFIED } from './stats';
 
-const HEADER = ['種類', 'ID', '日付', '店', '機種', '狙い目', '開始G', '投資', '回収', '収支', '期待値', 'メモ', 'URL', '取込日時', '交換率'] as const;
+const HEADER = ['種類', 'ID', '日付', '店', '機種', '狙い目', '開始G', '投資', '回収', '収支', '期待値', 'メモ', 'URL', '取込日時', '交換率', '貸し'] as const;
 type Col = (typeof HEADER)[number];
 type CsvRow = Partial<Record<Col, string>>;
 
@@ -15,7 +15,7 @@ export async function exportBackupCsv(): Promise<string> {
   const lk = makeLookup(machines, stores);
   const rows: CsvRow[] = [];
   for (const s of stores) {
-    rows.push({ 種類: '店', ID: s.id, 店: s.name, URL: s.url, 取込日時: s.lastImportedAt ? new Date(s.lastImportedAt).toISOString() : '', 交換率: s.coinsPer1000 ? String(s.coinsPer1000) : '' });
+    rows.push({ 種類: '店', ID: s.id, 店: s.name, URL: s.url, 取込日時: s.lastImportedAt ? new Date(s.lastImportedAt).toISOString() : '', 交換率: s.coinsPer1000 ? String(s.coinsPer1000) : '', 貸し: s.lendPer1000 ? String(s.lendPer1000) : '' });
     for (const mid of s.machineIds) {
       const m = lk.machines.get(mid);
       if (m) rows.push({ 種類: '店の機種', 店: s.name, 機種: m.name });
@@ -83,6 +83,8 @@ export async function importBackupCsv(text: string): Promise<ImportResult> {
         if (row.取込日時 && !s.lastImportedAt) patch.lastImportedAt = Date.parse(row.取込日時) || null;
         const rate = parseIntLoose(row.交換率);
         if (rate && !s.coinsPer1000) patch.coinsPer1000 = rate;
+        const lend = parseIntLoose(row.貸し);
+        if (lend && !s.lendPer1000) patch.lendPer1000 = lend;
         if (Object.keys(patch).length) await db.stores.update(s.id, patch);
       } else if (kind === '店の機種' && row.店 && row.機種) {
         const s = await findOrCreateStore(row.店);

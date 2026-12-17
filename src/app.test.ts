@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db, newId, coinRate, coinsToYen, resetAll, type PlayRecord } from './db';
+import { db, newId, coinRate, coinsToYen, rateLabel, resetAll, type PlayRecord } from './db';
 import { settle } from './tools';
 import { previewPRecord, commitPRecord, exportPRecordCsv, exportBackupCsv, importBackupCsv, normalizeDate } from './csv';
 import { extractFromText, extractFromHtml, diffWithCurrent } from './extract';
@@ -98,6 +98,8 @@ describe('ノリ打ち・交換率・リセット', () => {
     expect(coinsToYen(1000, 56)).toBe(17857);
     expect(coinRate({})).toBe(50);
     expect(coinRate({ coinsPer1000: 56 })).toBe(56);
+    expect(rateLabel({})).toBe('50枚 等価');
+    expect(rateLabel({ lendPer1000: 46, coinsPer1000: 56 })).toBe('46枚貸し/56枚交換');
   });
   it('すべて消す', async () => {
     await db.stores.add({ id: 's', name: '店', url: '', machineIds: [], lastImportedAt: null, coinsPer1000: 56 });
@@ -112,7 +114,7 @@ describe('バックアップCSV', () => {
   it('書き出して空の端末に読み込むと元に戻る', async () => {
     const m = { id: newId(), name: 'スマスロ北斗の拳', aims: [{ id: newId(), name: '天井狙い', ev: 8500 }] };
     await db.machines.add(m);
-    const s = { id: newId(), name: 'テスト店', url: 'https://example.com/m', machineIds: [m.id], lastImportedAt: 1700000000000, coinsPer1000: 56 };
+    const s = { id: newId(), name: 'テスト店', url: 'https://example.com/m', machineIds: [m.id], lastImportedAt: 1700000000000, coinsPer1000: 56, lendPer1000: 46 };
     await db.stores.add(s);
     const rec: PlayRecord = { id: newId(), date: '2026-12-14', storeId: s.id, machineId: m.id, aimId: m.aims[0].id, startGame: 412, invest: 15000, payout: 27400, ev: 8500, memo: 'AT 1回', createdAt: 1, source: 'app' };
     await db.records.add(rec);
@@ -129,6 +131,7 @@ describe('バックアップCSV', () => {
     expect(s2?.machineIds).toEqual([m2!.id]);
     expect(s2?.url).toBe('https://example.com/m');
     expect(s2?.coinsPer1000).toBe(56);
+    expect(s2?.lendPer1000).toBe(46);
     const back = await db.records.get(rec.id);
     expect(back).toMatchObject({ date: '2026-12-14', startGame: 412, invest: 15000, payout: 27400, ev: 8500, memo: 'AT 1回', machineId: m2!.id, storeId: s2!.id });
 

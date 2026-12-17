@@ -22,10 +22,16 @@ export interface Store {
   lastImportedAt: number | null;
   /** 交換率。1,000円になるメダルの枚数（等価=50、5.6枚交換=56）。未設定なら等価 */
   coinsPer1000?: number;
+  /** 貸し。1,000円で借りられるメダルの枚数（46枚貸しなら46）。未設定なら等価 */
+  lendPer1000?: number;
 }
 
 export const DEFAULT_COINS_PER_1000 = 50;
 export const coinRate = (s?: Pick<Store, 'coinsPer1000'> | null) => s?.coinsPer1000 || DEFAULT_COINS_PER_1000;
+export const lendRate = (s?: Pick<Store, 'lendPer1000'> | null) => s?.lendPer1000 || DEFAULT_COINS_PER_1000;
+/** 「46枚貸し / 50枚交換」の形。同じなら「50枚 等価」 */
+export const rateLabel = (s?: Pick<Store, 'coinsPer1000' | 'lendPer1000'> | null) =>
+  lendRate(s) === coinRate(s) ? `${coinRate(s)}枚 等価` : `${lendRate(s)}枚貸し/${coinRate(s)}枚交換`;
 /** メダルの枚数を、店の交換率で円にする（1円未満は切り捨て） */
 export const coinsToYen = (coins: number, rate: number) => Math.floor((coins * 1000) / rate);
 
