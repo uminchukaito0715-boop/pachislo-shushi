@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, newId, type PlayRecord } from './db';
-import { previewPRecord, commitPRecord, exportBackupCsv, importBackupCsv, normalizeDate } from './csv';
+import { previewPRecord, commitPRecord, exportPRecordCsv, exportBackupCsv, importBackupCsv, normalizeDate } from './csv';
 import { extractFromText, extractFromHtml, diffWithCurrent } from './extract';
 import fetchPage, { robotsAllows } from '../netlify/functions/fetch-page.mts';
 import { noFetchSite } from './policy';
@@ -38,6 +38,36 @@ describe('pRecord', () => {
   });
   it('違うCSVはエラー', async () => {
     await expect(previewPRecord('a,b\n1,2')).rejects.toThrow(/pRecord/);
+  });
+  it('pRecord形式で書き出すと同じ列・同じ形になり、別の端末で店と機種つきで戻る', async () => {
+    const m = { id: newId(), name: 'スマスロ北斗の拳', aims: [{ id: newId(), name: '天井狙い', ev: 8500 }] };
+    await db.machines.add(m);
+    const s = { id: newId(), name: 'ZENT稲沢店', url: '', machineIds: [], lastImportedAt: null };
+    await db.stores.add(s);
+    const rec: PlayRecord = { id: newId(), date: '2026-12-14', storeId: s.id, machineId: m.id, aimId: m.aims[0].id, startGame: 412, invest: 15000, payout: 27400, ev: 8500, memo: 'AT, 1回', createdAt: 2, source: 'app' };
+    await db.records.add(rec);
+    await db.records.add({ ...rec, id: newId(), date: '2026-12-07', storeId: null, machineId: null, aimId: null, ev: null, memo: '', startGame: null, invest: 2000, payout: 0, createdAt: 1 });
+    const csv = await exportPRecordCsv();
+    expect(csv.split('\n')).toEqual([
+      '日付,店舗コード,店舗,メーカー,機種コード,機種,種別,台番号,投資額,回収額,収支,メモ,稼働時間,時給',
+      '2026/12/14,"","ZENT稲沢店","","","スマスロ北斗の拳","スロット","",15000,27400,12400,"AT, 1回",0.0,0.0',
+      '2026/12/07,"","","","","","","",2000,0,-2000,"",0.0,0.0',
+    ]);
+
+    // 同じ端末に読み込んでも増えない
+    expect((await previewPRecord(csv)).duplicates).toBe(2);
+
+    await db.delete();
+    await db.open();
+    const p = await previewPRecord(csv);
+    expect(p.rows).toHaveLength(2);
+    await commitPRecord(p);
+    const m2 = await db.machines.where('name').equals('スマスロ北斗の拳').first();
+    const s2 = await db.stores.where('name').equals('ZENT稲沢店').first();
+    expect(s2?.machineIds).toEqual([m2!.id]);
+    const back = (await db.records.toArray()).sort((a, b) => a.date.localeCompare(b.date));
+    expect(back[1]).toMatchObject({ date: '2026-12-14', invest: 15000, payout: 27400, memo: 'AT, 1回', storeId: s2!.id, machineId: m2!.id, aimId: null, ev: null });
+    expect(back[0]).toMatchObject({ storeId: null, machineId: null, invest: 2000 });
   });
 });
 

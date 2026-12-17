@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, findOrCreateStore, findOrCreateMachine, type Machine } from '../db';
 import { Back, Check, Icon, Segmented, useToast, askConfirm, showAlert } from '../ui';
 import { num, signed, tone, yen, shortDate, todayStr } from '../format';
-import { exportBackupCsv, importBackupCsv, previewPRecord, commitPRecord, downloadText, type PRecordPreview } from '../csv';
+import { exportBackupCsv, exportPRecordCsv, importBackupCsv, previewPRecord, commitPRecord, downloadText, type PRecordPreview } from '../csv';
 import { extractFromHtml, extractFromText, diffWithCurrent, type ImportCandidate } from '../extract';
 import { AimSheet } from '../sheets';
 import { noFetchSite } from '../policy';
@@ -66,9 +66,9 @@ function Top({ go }: { go: (n: Nav) => void }) {
     return { stores, machines: machines.length, aims: machines.reduce((s, m) => s + m.aims.length, 0), records };
   }, []);
 
-  const exportCsv = async () => {
-    const text = await exportBackupCsv();
-    const name = `パチスロ収支_${todayStr()}.csv`;
+  const exportCsv = async (kind: 'precord' | 'backup') => {
+    const text = kind === 'precord' ? await exportPRecordCsv() : await exportBackupCsv();
+    const name = kind === 'precord' ? `収支詳細_${todayStr()}.csv` : `パチスロ収支_全部_${todayStr()}.csv`;
     if (IS_ARTIFACT) {
       const r = await saveFile(name, text);
       if (r === 'saved') toast('CSVを書き出しました');
@@ -97,9 +97,13 @@ function Top({ go }: { go: (n: Nav) => void }) {
       </div>
       <div className="label">データ（記録 {counts?.records ?? 0}件）</div>
       <div className="list">
-        <Item icon="download" title="CSVに書き出す" sub="バックアップ用。全記録と設定" onClick={exportCsv} />
-        <Item icon="upload" title="CSVを読み込む" sub="書き出したCSVから戻す（今のデータに足します）" onClick={() => fileRef.current?.click()} />
-        <Item icon="file" title="pRecordのCSVを取り込む" sub="収支詳細CSV（UTF-8）" onClick={() => go({ p: 'precord' })} />
+        <Item icon="download" title="pRecord形式で書き出す" sub="記録だけ。pRecordの収支詳細CSVと同じ形" onClick={() => exportCsv('precord')} />
+        <Item icon="file" title="pRecord形式を読み込む" sub="pRecordやこのアプリの収支詳細CSV（今のデータに足します）" onClick={() => go({ p: 'precord' })} />
+      </div>
+      <div className="label">全部入りバックアップ</div>
+      <div className="list">
+        <Item icon="download" title="全部入りで書き出す" sub="記録・店の機種一覧・狙い目と期待値" onClick={() => exportCsv('backup')} />
+        <Item icon="upload" title="全部入りを読み込む" sub="全部入りで書き出したCSVから戻す（今のデータに足します）" onClick={() => fileRef.current?.click()} />
       </div>
       <input
         ref={fileRef}
@@ -554,6 +558,7 @@ function PRecordImport({ go }: { go: (n: Nav) => void }) {
         ['投資の合計', <b>{num(preview.invest)}円</b>],
         ['回収の合計', <b>{num(preview.payout)}円</b>],
         ['収支の合計', <b className={tone(preview.payout - preview.invest)}>{yen(preview.payout - preview.invest)}</b>],
+        ['うち機種名つき', <b>{preview.names.filter((n) => n.machine).length}件</b>],
         ['同じ内容で登録済み（飛ばす）', <b className="sub">{preview.duplicates}件</b>],
       ]
     : [];
@@ -561,12 +566,12 @@ function PRecordImport({ go }: { go: (n: Nav) => void }) {
   return (
     <div className="screen">
       <Back label="設定" onClick={() => go({ p: 'top' })} />
-      <h1 className="h1">pRecordの取り込み</h1>
+      <h1 className="h1">pRecord形式の読み込み</h1>
       <button className="card row" style={{ border: '1px dashed var(--border)', padding: 14, gap: 10, textAlign: 'left' }} onClick={() => fileRef.current?.click()}>
         <Icon name="file" size={22} color="var(--accent)" />
         <div className="grow">
           <div style={{ fontSize: 15, fontWeight: 500 }}>{fileName || '収支詳細CSVを選ぶ'}</div>
-          <div className="cap">{fileName ? 'タップで別のファイルを選ぶ' : 'pRecordで書き出した「収支詳細」CSV（UTF-8）'}</div>
+          <div className="cap">{fileName ? 'タップで別のファイルを選ぶ' : 'pRecordやこのアプリで書き出した「収支詳細」CSV（UTF-8）'}</div>
         </div>
       </button>
       <input
@@ -606,7 +611,7 @@ function PRecordImport({ go }: { go: (n: Nav) => void }) {
           )}
         </>
       )}
-      <div className="cap">店・機種・狙い目は「未分類」として入ります。同じ日に複数行あれば、行ごとに1件として入ります。メモはそのまま引き継ぎます。</div>
+      <div className="cap">店舗・機種の列に名前があればその店と機種で入り、空欄なら「未分類」になります。狙い目と期待値は入らないので、あとで履歴から付けてください。同じ日付・金額・メモの記録が登録済みなら飛ばします。</div>
       <div className="spacer" />
       <button className="btn primary" disabled={!preview || preview.rows.length === 0 || busy} onClick={commit}>
         {preview ? `${preview.rows.length}件を取り込む` : '取り込む'}

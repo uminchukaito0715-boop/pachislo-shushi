@@ -138,6 +138,8 @@ export function normalizeDate(s: string): string {
 
 export interface PRecordPreview {
   rows: PlayRecord[];
+  /** rows と同じ順の、CSVに書いてあった店舗名・機種名（空なら未分類） */
+  names: { store: string; machine: string }[];
   duplicates: number;
   errors: string[];
   from: string | null;
@@ -146,19 +148,62 @@ export interface PRecordPreview {
   payout: number;
 }
 
+export const PRECORD_HEADER = ['日付', '店舗コード', '店舗', 'メーカー', '機種コード', '機種', '種別', '台番号', '投資額', '回収額', '収支', 'メモ', '稼働時間', '時給'] as const;
+/** pRecordと同じく、文字の列だけ "" で囲む */
+const PRECORD_QUOTES = [false, true, true, true, true, true, true, true, false, false, false, true, false, false];
+
+/** 記録だけを pRecord の「収支詳細」CSVと同じ形で書き出す（新しい日付が上） */
+export async function exportPRecordCsv(): Promise<string> {
+  const [stores, machines, records] = await Promise.all([db.stores.toArray(), db.machines.toArray(), db.records.toArray()]);
+  const lk = makeLookup(machines, stores);
+  const sorted = [...records].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  const data = sorted.map((r) => {
+    const s = storeName(r, lk);
+    const m = machineName(r, lk);
+    return [
+      r.date.replace(/-/g, '/'),
+      '',
+      s === UNCLASSIFIED ? '' : s,
+      '',
+      '',
+      m === UNCLASSIFIED ? '' : m,
+      m === UNCLASSIFIED ? '' : 'スロット',
+      '',
+      r.invest,
+      r.payout,
+      profitOf(r),
+      r.memo,
+      '0.0',
+      '0.0',
+    ];
+  });
+  const body = Papa.unparse(data, { quotes: PRECORD_QUOTES, newline: '\n' });
+  return PRECORD_HEADER.join(',') + (body ? '\n' + body : '');
+}
+
 const precordKey = (r: Pick<PlayRecord, 'date' | 'invest' | 'payout' | 'memo'>) => `${r.date}|${r.invest}|${r.payout}|${r.memo}`;
 
-/** pRecordの「収支詳細」CSV（UTF-8）を読んで、取り込み前の確認用データを作る */
+/** pRecord形式のCSV（UTF-8）を読んで、取り込み前の確認用データを作る。店舗・機種の列に名前があれば使う */
 export async function previewPRecord(text: string): Promise<PRecordPreview> {
   const parsed = Papa.parse<Record<string, string>>(stripBom(text), { header: true, skipEmptyLines: true, transformHeader: (h) => h.trim() });
   const need = ['日付', '投資額', '回収額'];
   const miss = need.filter((n) => !parsed.meta.fields?.includes(n));
   if (miss.length) throw new Error(`pRecordの収支詳細CSVではないようです（${miss.join('・')}の列がありません）`);
 
-  const existing = new Set<string>();
-  for (const r of await db.records.toArray()) if (r.source === 'precord') existing.add(precordKey(r));
+  // 同じ日付・金額・メモの記録があれば同じとみなす（店・機種は、CSV側に書いてあるときだけ比べる）
+  const [stores, machines, all] = await Promise.all([db.stores.toArray(), db.machines.toArray(), db.records.toArray()]);
+  const lk = makeLookup(machines, stores);
+  const existing = new Map<string, { store: string; machine: string; used: boolean }[]>();
+  for (const r of all) {
+    const k = precordKey(r);
+    const s = storeName(r, lk);
+    const m = machineName(r, lk);
+    const list = existing.get(k) ?? [];
+    list.push({ store: s === UNCLASSIFIED ? '' : s, machine: m === UNCLASSIFIED ? '' : m, used: false });
+    existing.set(k, list);
+  }
 
-  const out: PRecordPreview = { rows: [], duplicates: 0, errors: [], from: null, to: null, invest: 0, payout: 0 };
+  const out: PRecordPreview = { rows: [], names: [], duplicates: 0, errors: [], from: null, to: null, invest: 0, payout: 0 };
   const now = Date.now();
   parsed.data.forEach((row, i) => {
     try {
@@ -167,6 +212,8 @@ export async function previewPRecord(text: string): Promise<PRecordPreview> {
       let payout = parseIntLoose(row['回収額']);
       const profit = parseIntLoose(row['収支']);
       if (payout == null) payout = invest + (profit ?? 0);
+      const store = (row['店舗'] ?? '').trim();
+      const machine = (row['機種'] ?? '').trim();
       const rec: PlayRecord = {
         id: newId(),
         date,
@@ -181,11 +228,14 @@ export async function previewPRecord(text: string): Promise<PRecordPreview> {
         createdAt: now + i,
         source: 'precord',
       };
-      if (existing.has(precordKey(rec))) {
+      const same = existing.get(precordKey(rec))?.find((e) => !e.used && (!store || e.store === store) && (!machine || e.machine === machine));
+      if (same) {
+        same.used = true;
         out.duplicates++;
         return;
       }
       out.rows.push(rec);
+      out.names.push({ store, machine });
       out.invest += invest;
       out.payout += payout;
       if (!out.from || date < out.from) out.from = date;
@@ -198,7 +248,24 @@ export async function previewPRecord(text: string): Promise<PRecordPreview> {
 }
 
 export async function commitPRecord(p: PRecordPreview) {
-  await db.records.bulkAdd(p.rows);
+  await db.transaction('rw', db.stores, db.machines, db.records, async () => {
+    const rows: PlayRecord[] = [];
+    for (let i = 0; i < p.rows.length; i++) {
+      const { store, machine } = p.names[i] ?? { store: '', machine: '' };
+      const storeId = store ? (await findOrCreateStore(store)).id : null;
+      let machineId: string | null = null;
+      if (machine) {
+        const m = await findOrCreateMachine(machine);
+        machineId = m.id;
+        if (storeId) {
+          const cur = (await db.stores.get(storeId))!;
+          if (!cur.machineIds.includes(m.id)) await db.stores.update(storeId, { machineIds: [...cur.machineIds, m.id] });
+        }
+      }
+      rows.push({ ...p.rows[i], storeId, machineId });
+    }
+    await db.records.bulkAdd(rows);
+  });
   return p.rows.length;
 }
 
